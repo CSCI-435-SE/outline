@@ -13,10 +13,12 @@ import { errToString } from "@shared/utils/error";
 import type { DirectionFilter, SortFilter } from "@shared/types";
 import { type NavigationNode } from "@shared/types";
 import {
+  DocumentReviewStatus,
   FileOperationFormat,
   FileOperationState,
   FileOperationType,
   StatusFilter,
+  TeamPreference,
   UserRole,
 } from "@shared/types";
 import { subtractDate } from "@shared/utils/date";
@@ -36,6 +38,7 @@ import env from "@server/env";
 import {
   InvalidRequestError,
   AuthenticationError,
+  AuthorizationError,
   ValidationError,
   IncorrectEditionError,
   NotFoundError,
@@ -69,7 +72,7 @@ import { DocumentHelper } from "@server/models/helpers/DocumentHelper";
 import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
 import SearchProviderManager from "@server/utils/SearchProviderManager";
 import { TextHelper } from "@server/models/helpers/TextHelper";
-import { authorize, cannot } from "@server/policies";
+import { authorize, can, cannot } from "@server/policies";
 import {
   presentDocument,
   presentDocumentInsight,
@@ -1477,6 +1480,39 @@ router.post(
   }
 );
 
+/**
+ * Loads a document for a review action. Its row is locked first, so review
+ * actions on the same document run one after the other, then it is read
+ * again to include any action that finished while this one waited. Deleted
+ * documents are included so they are refused with 403 rather than 404.
+ *
+ * @param ctx The API context.
+ * @param id The document's id or url id.
+ * @returns The document, loaded for the current user.
+ */
+async function loadDocumentForReview(ctx: APIContext, id: string) {
+  const { user } = ctx.state.auth;
+  const { transaction } = ctx.state;
+  const options = {
+    userId: user.id,
+    rejectOnEmpty: true as const,
+    paranoid: false,
+    transaction,
+  };
+
+  const { id: documentId } = await Document.findByPk(id, options);
+  // Lock only the documents row: the full query joins tables that cannot be
+  // locked, and Document.findByPk adds those joins back even when unscoped.
+  await Document.unscoped().findOne({
+    where: { id: documentId },
+    attributes: ["id"],
+    lock: transaction.LOCK.UPDATE,
+    paranoid: false,
+    transaction,
+  });
+  return Document.findByPk(documentId, options);
+}
+
 router.post(
   "documents.request_review",
   auth(),
@@ -1491,17 +1527,13 @@ router.post(
       throw ValidationError("You cannot review your own request");
     }
 
-    const [document, reviewer] = await Promise.all([
-      Document.findByPk(id, {
-        userId: user.id,
-        rejectOnEmpty: true,
-        transaction,
-      }),
-      User.findByPk(reviewerId, {
-        rejectOnEmpty: true,
-        transaction,
-      }),
-    ]);
+    // One after the other: if either is not found the transaction is rolled
+    // back, which would fail queries still running in parallel.
+    const reviewer = await User.findByPk(reviewerId, {
+      rejectOnEmpty: true,
+      transaction,
+    });
+    const document = await loadDocumentForReview(ctx, id);
     authorize(user, "requestReview", document);
     authorize(user, "read", reviewer);
 
@@ -1531,30 +1563,47 @@ router.post(
   }
 );
 
-router.post(
-  "documents.approve",
-  auth(),
-  validate(T.DocumentsReviewSchema),
-  transaction(),
-  async (ctx: APIContext<T.DocumentsReviewReq>) => {
-    const { id } = ctx.input.body;
+/**
+ * Records the reviewer's decision, shared by documents.approve and
+ * documents.request_changes.
+ *
+ * @param approved Whether the reviewer approved or requested changes.
+ * @returns The route handler.
+ */
+function completeReview(approved: boolean) {
+  return async (ctx: APIContext<T.DocumentsReviewReq>) => {
     const { user } = ctx.state.auth;
-    const { transaction } = ctx.state;
+    const document = await loadDocumentForReview(ctx, ctx.input.body.id);
 
-    const document = await Document.findByPk(id, {
-      userId: user.id,
-      rejectOnEmpty: true,
-      transaction,
-    });
+    // A page opened before someone else acted can still show the review
+    // buttons, so explain why the action failed instead of a generic error.
+    if (
+      document.isActive &&
+      document.reviewStatus !== DocumentReviewStatus.InReview &&
+      user.team.getPreference(TeamPreference.ReviewWorkflow) &&
+      can(user, "read", document)
+    ) {
+      throw AuthorizationError(
+        "This document is no longer waiting for your review"
+      );
+    }
     authorize(user, "review", document);
 
-    await document.completeReviewWithCtx(ctx, true);
+    await document.completeReviewWithCtx(ctx, approved);
 
     ctx.body = {
       data: await presentDocument(ctx, document),
       policies: presentPolicies(user, [document]),
     };
-  }
+  };
+}
+
+router.post(
+  "documents.approve",
+  auth(),
+  validate(T.DocumentsReviewSchema),
+  transaction(),
+  completeReview(true)
 );
 
 router.post(
@@ -1562,25 +1611,7 @@ router.post(
   auth(),
   validate(T.DocumentsReviewSchema),
   transaction(),
-  async (ctx: APIContext<T.DocumentsReviewReq>) => {
-    const { id } = ctx.input.body;
-    const { user } = ctx.state.auth;
-    const { transaction } = ctx.state;
-
-    const document = await Document.findByPk(id, {
-      userId: user.id,
-      rejectOnEmpty: true,
-      transaction,
-    });
-    authorize(user, "review", document);
-
-    await document.completeReviewWithCtx(ctx, false);
-
-    ctx.body = {
-      data: await presentDocument(ctx, document),
-      policies: presentPolicies(user, [document]),
-    };
-  }
+  completeReview(false)
 );
 
 router.post(

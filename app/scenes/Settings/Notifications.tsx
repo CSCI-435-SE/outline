@@ -4,12 +4,14 @@ import { observer } from "mobx-react";
 import {
   AcademicCapIcon,
   CheckboxIcon,
+  CheckmarkIcon,
   CollectionIcon,
   CommentIcon,
   DocumentIcon,
   DoneIcon,
   EditIcon,
   EmailIcon,
+  EyeIcon,
   PublishIcon,
   SmileyIcon,
   StarredIcon,
@@ -20,12 +22,13 @@ import {
 import * as React from "react";
 import { useTranslation, Trans } from "react-i18next";
 import { toast } from "sonner";
-import { NotificationEventType } from "@shared/types";
+import { NotificationEventType, TeamPreference } from "@shared/types";
 import Heading from "~/components/Heading";
 import Notice from "~/components/Notice";
 import Scene from "~/components/Scene";
 import Switch from "~/components/Switch";
 import Text from "~/components/Text";
+import useCurrentTeam from "~/hooks/useCurrentTeam";
 import useCurrentUser from "~/hooks/useCurrentUser";
 import { client } from "~/utils/ApiClient";
 import isCloudHosted from "~/utils/isCloudHosted";
@@ -33,7 +36,9 @@ import SettingRow from "./components/SettingRow";
 
 function Notifications() {
   const user = useCurrentUser();
+  const team = useCurrentTeam();
   const { t } = useTranslation();
+  const reviewWorkflow = !!team.getPreference(TeamPreference.ReviewWorkflow);
 
   const options = [
     {
@@ -138,6 +143,24 @@ function Notifications() {
       title: t("Document access requested"),
       description: t(
         "Receive a notification when a user requests access to a document you manage"
+      ),
+    },
+    {
+      visible: reviewWorkflow,
+      event: NotificationEventType.ReviewRequested,
+      icon: <EyeIcon />,
+      title: t("Review requested"),
+      description: t(
+        "Receive a notification when someone asks you to review a document"
+      ),
+    },
+    {
+      visible: reviewWorkflow,
+      event: NotificationEventType.ReviewCompleted,
+      icon: <CheckmarkIcon />,
+      title: t("Review completed"),
+      description: t(
+        "Receive a notification when a document you sent for review is approved or needs changes"
       ),
     },
     {

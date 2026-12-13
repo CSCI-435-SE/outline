@@ -22,6 +22,7 @@ import type {
   SearchResult,
 } from "~/types";
 import { client } from "~/utils/ApiClient";
+import { AuthorizationError } from "~/utils/errors";
 import { extname, uploadFile } from "~/utils/files";
 
 type FetchPageParams = PaginationParams & {
@@ -673,7 +674,7 @@ export default class DocumentsStore extends Store<Document> {
    */
   @action
   approve = (document: Document) =>
-    this.performReviewAction("/documents.approve", document);
+    this.performReviewDecision("/documents.approve", document);
 
   /**
    * Requests changes to the document, the current user must be its reviewer.
@@ -682,7 +683,23 @@ export default class DocumentsStore extends Store<Document> {
    */
   @action
   requestChanges = (document: Document) =>
-    this.performReviewAction("/documents.request_changes", document);
+    this.performReviewDecision("/documents.request_changes", document);
+
+  /**
+   * Approves or requests changes. If it is refused, for example because
+   * someone else already acted, the document is fetched again so its status
+   * and review actions are current, and the error is passed on to be shown.
+   */
+  private performReviewDecision = async (path: string, document: Document) => {
+    try {
+      await this.performReviewAction(path, document);
+    } catch (err) {
+      if (err instanceof AuthorizationError) {
+        await this.fetch(document.id, { force: true }).catch(() => undefined);
+      }
+      throw err;
+    }
+  };
 
   /**
    * Adds a document update pushed over the websocket. When its review status

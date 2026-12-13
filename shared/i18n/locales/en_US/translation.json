@@ -1899,5 +1899,11 @@
   "Changes requested by {{ userName }}": "Changes requested by {{ userName }}",
   "Approved by {{ userName }}": "Approved by {{ userName }}",
   "Request review again": "Request review again",
-  "Marked not stale": "Marked not stale"
+  "Marked not stale": "Marked not stale",
+  "requested your review of": "requested your review of",
+  "approved": "approved",
+  "requested changes to": "requested changes to",
+  "Review completed": "Review completed",
+  "Receive a notification when someone asks you to review a document": "Receive a notification when someone asks you to review a document",
+  "Receive a notification when a document you sent for review is approved or needs changes": "Receive a notification when a document you sent for review is approved or needs changes"
 }

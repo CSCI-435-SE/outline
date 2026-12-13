@@ -7070,6 +7070,121 @@ describe("review workflow", () => {
     });
   });
 
+  describe("review rules", () => {
+    async function buildInReview() {
+      const setup = await buildReviewSetup();
+      await requestReview(setup.author, setup.document.id, setup.reviewer.id);
+      return setup;
+    }
+
+    function post(path: string, user: User, body: Record<string, unknown>) {
+      return server.post(`/api/${path}`, user, { body });
+    }
+
+    it.each([
+      ["documents.approve", "documents.approve"],
+      ["documents.approve", "documents.request_changes"],
+    ])(
+      "should let only one of %s and %s at the same time succeed",
+      async (first, second) => {
+        const { reviewer, document } = await buildInReview();
+
+        const responses = await Promise.all([
+          post(first, reviewer, { id: document.id }),
+          post(second, reviewer, { id: document.id }),
+        ]);
+
+        expect(responses.map((res) => res.status).sort()).toEqual([200, 403]);
+      }
+    );
+
+    it.each(["documents.approve", "documents.request_changes"])(
+      "should explain when %s is used on a document no longer in review",
+      async (path) => {
+        const { reviewer, document } = await buildInReview();
+        await post("documents.approve", reviewer, { id: document.id });
+
+        const res = await post(path, reviewer, { id: document.id });
+        const body = await res.json();
+        expect(res.status).toEqual(403);
+        expect(body.message).toEqual(
+          "This document is no longer waiting for your review"
+        );
+      }
+    );
+
+    it.each(["documents.archive", "documents.delete"])(
+      "should reject review actions after %s",
+      async (path) => {
+        const { author, reviewer, document } = await buildInReview();
+        await post(path, author, { id: document.id });
+
+        for (const action of [
+          "documents.approve",
+          "documents.request_changes",
+        ]) {
+          const res = await post(action, reviewer, { id: document.id });
+          const body = await res.json();
+          expect(res.status).toEqual(403);
+          expect(body.message).not.toEqual(
+            "This document is no longer waiting for your review"
+          );
+        }
+        const res = await requestReview(author, document.id, reviewer.id);
+        expect(res.status).toEqual(403);
+      }
+    );
+
+    it("should show no review actions on an archived document", async () => {
+      const { author, reviewer, document } = await buildInReview();
+      await post("documents.archive", author, { id: document.id });
+
+      for (const user of [author, reviewer]) {
+        const res = await post("documents.info", user, { id: document.id });
+        const body = await res.json();
+        expect(body.policies[0].abilities.review).toBe(false);
+        expect(body.policies[0].abilities.requestReview).toBe(false);
+      }
+    });
+
+    it.each(["documents.archive", "documents.delete"])(
+      "should keep the review status through %s and restore",
+      async (path) => {
+        const { author, document } = await buildInReview();
+        await post(path, author, { id: document.id });
+
+        await document.reload({ paranoid: false });
+        expect(document.reviewStatus).toEqual(DocumentReviewStatus.InReview);
+
+        const res = await post("documents.restore", author, {
+          id: document.id,
+        });
+        const body = await res.json();
+        expect(res.status).toEqual(200);
+        expect(body.data.reviewStatus).toEqual(DocumentReviewStatus.InReview);
+      }
+    );
+
+    it("should keep the review status when the document is moved", async () => {
+      const { team, author, reviewer, document } = await buildInReview();
+      const collection = await buildCollection({
+        teamId: team.id,
+        userId: author.id,
+      });
+
+      const res = await post("documents.move", author, {
+        id: document.id,
+        collectionId: collection.id,
+      });
+      expect(res.status).toEqual(200);
+
+      const info = await post("documents.info", author, { id: document.id });
+      const body = await info.json();
+      expect(body.data.reviewStatus).toEqual(DocumentReviewStatus.InReview);
+      expect(body.data.reviewerId).toEqual(reviewer.id);
+    });
+  });
+
   describe("#documents.request_changes", () => {
     it("should request changes on a document in review", async () => {
       const { author, reviewer, document } = await buildReviewSetup();

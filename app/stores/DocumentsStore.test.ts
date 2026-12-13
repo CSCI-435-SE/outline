@@ -3,6 +3,7 @@ import { vi } from "vitest";
 import { DocumentReviewStatus } from "@shared/types";
 import stores from "~/stores";
 import { client } from "~/utils/ApiClient";
+import { AuthorizationError } from "~/utils/errors";
 
 describe("DocumentsStore#archive", () => {
   const archivedAt = new Date().toISOString();
@@ -220,5 +221,58 @@ describe("DocumentsStore#addFromWebsocket", () => {
     });
 
     expect(stores.policies.get("doc-ws-null")).toBeDefined();
+  });
+});
+
+describe("DocumentsStore review decisions that are refused", () => {
+  const message = "This document is no longer waiting for your review";
+
+  beforeEach(() => {
+    vi.mocked(client.post).mockReset();
+  });
+
+  test.each(["approve", "requestChanges"] as const)(
+    "%s should refresh the document and pass the error on",
+    async (method) => {
+      const document = stores.documents.add({
+        id: `doc-refused-${method}`,
+        title: "Policy",
+        reviewStatus: DocumentReviewStatus.InReview,
+        reviewerId: "user-reviewer",
+      });
+      vi.mocked(client.post)
+        .mockRejectedValueOnce(new AuthorizationError(message))
+        .mockResolvedValueOnce({
+          data: {
+            document: {
+              id: document.id,
+              title: "Policy",
+              reviewStatus: DocumentReviewStatus.Approved,
+            },
+          },
+          policies: [],
+        });
+
+      await expect(document[method]()).rejects.toThrow(message);
+
+      expect(client.post).toHaveBeenLastCalledWith(
+        "/documents.info",
+        expect.objectContaining({ id: document.id })
+      );
+      expect(document.reviewStatus).toBe(DocumentReviewStatus.Approved);
+    }
+  );
+
+  test("should not refresh the document for other errors", async () => {
+    const document = stores.documents.add({
+      id: "doc-refused-other",
+      title: "Policy",
+      reviewStatus: DocumentReviewStatus.InReview,
+    });
+    vi.mocked(client.post).mockRejectedValueOnce(new Error("Network error"));
+
+    await expect(document.approve()).rejects.toThrow("Network error");
+
+    expect(client.post).toHaveBeenCalledTimes(1);
   });
 });
