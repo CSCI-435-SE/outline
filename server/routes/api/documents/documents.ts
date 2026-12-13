@@ -637,7 +637,9 @@ router.post(
         id: id!, // validation ensures id will be present here
         user,
       });
-      serializedDocument = await presentDocument(ctx, document);
+      serializedDocument = await presentDocument(ctx, document, {
+        includeReviewDetails: true,
+      });
     }
 
     ctx.body = {
@@ -1503,6 +1505,12 @@ router.post(
     authorize(user, "requestReview", document);
     authorize(user, "read", reviewer);
 
+    if (reviewer.suspendedAt) {
+      throw ValidationError(
+        "This user is suspended and cannot review documents"
+      );
+    }
+
     // Load the document as the reviewer so their memberships are included.
     const reviewerDocument = await Document.findByPk(id, {
       userId: reviewer.id,
@@ -1515,7 +1523,9 @@ router.post(
     await document.requestReviewWithCtx(ctx, reviewer);
 
     ctx.body = {
-      data: await presentDocument(ctx, document),
+      data: await presentDocument(ctx, document, {
+        includeReviewDetails: true,
+      }),
       policies: presentPolicies(user, [document]),
     };
   }

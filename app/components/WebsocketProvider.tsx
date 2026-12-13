@@ -253,7 +253,7 @@ function useDocumentHandlers() {
     socket.on(
       "documents.update",
       action((event: PartialExcept<Document, "id" | "title" | "url">) => {
-        documents.add(event);
+        documents.addFromWebsocket(event);
 
         if (event.collectionId) {
           const collection = collections.get(event.collectionId);

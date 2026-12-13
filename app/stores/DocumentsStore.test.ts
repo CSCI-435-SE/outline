@@ -1,5 +1,6 @@
 /* oxlint-disable */
 import { vi } from "vitest";
+import { DocumentReviewStatus } from "@shared/types";
 import stores from "~/stores";
 import { client } from "~/utils/ApiClient";
 
@@ -130,4 +131,94 @@ describe("DocumentsStore review workflow", () => {
       expect(document.reviewerId).toBe("user-reviewer");
     }
   );
+});
+
+describe("DocumentsStore#addFromWebsocket", () => {
+  const seed = (id: string, fields: Record<string, unknown> = {}) => {
+    stores.documents.add({
+      id,
+      title: "Policy",
+      reviewStatus: DocumentReviewStatus.InReview,
+      reviewerId: "user-reviewer",
+      ...fields,
+    });
+    stores.policies.add({ id, abilities: { review: true } });
+  };
+
+  afterEach(() => {
+    stores.policies.clear();
+  });
+
+  test("should show the new review status", () => {
+    seed("doc-ws-status");
+
+    stores.documents.addFromWebsocket({
+      id: "doc-ws-status",
+      reviewStatus: DocumentReviewStatus.Approved,
+    });
+
+    expect(stores.documents.get("doc-ws-status")?.reviewStatus).toBe(
+      DocumentReviewStatus.Approved
+    );
+  });
+
+  test("should drop the policies when the review status changes", () => {
+    seed("doc-ws-policy-status");
+
+    stores.documents.addFromWebsocket({
+      id: "doc-ws-policy-status",
+      reviewStatus: DocumentReviewStatus.Approved,
+    });
+
+    expect(stores.policies.get("doc-ws-policy-status")).toBeUndefined();
+  });
+
+  test("should drop the policies when the reviewer changes", () => {
+    seed("doc-ws-policy-reviewer");
+
+    stores.documents.addFromWebsocket({
+      id: "doc-ws-policy-reviewer",
+      reviewStatus: DocumentReviewStatus.InReview,
+      reviewerId: "user-other",
+    });
+
+    expect(stores.policies.get("doc-ws-policy-reviewer")).toBeUndefined();
+  });
+
+  test("should keep the policies when the review did not change", () => {
+    seed("doc-ws-same");
+
+    stores.documents.addFromWebsocket({
+      id: "doc-ws-same",
+      title: "Policy, edited",
+      reviewStatus: DocumentReviewStatus.InReview,
+      reviewerId: "user-reviewer",
+    });
+
+    expect(stores.policies.get("doc-ws-same")).toBeDefined();
+    expect(stores.documents.get("doc-ws-same")?.title).toBe("Policy, edited");
+  });
+
+  test("should keep the policies when review fields are not sent", () => {
+    seed("doc-ws-off");
+
+    stores.documents.addFromWebsocket({ id: "doc-ws-off", title: "Edited" });
+
+    expect(stores.policies.get("doc-ws-off")).toBeDefined();
+    expect(stores.documents.get("doc-ws-off")?.reviewStatus).toBe(
+      DocumentReviewStatus.InReview
+    );
+  });
+
+  test("should treat a missing and an empty status as the same", () => {
+    seed("doc-ws-null", { reviewStatus: undefined, reviewerId: undefined });
+
+    stores.documents.addFromWebsocket({
+      id: "doc-ws-null",
+      reviewStatus: null,
+      reviewerId: null,
+    });
+
+    expect(stores.policies.get("doc-ws-null")).toBeDefined();
+  });
 });

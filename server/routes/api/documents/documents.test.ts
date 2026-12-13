@@ -6872,6 +6872,155 @@ describe("review workflow", () => {
     });
   });
 
+  describe("reviewer availability", () => {
+    function getInfo(user: User, id: string) {
+      return server
+        .post("/api/documents.info", user, { body: { id } })
+        .then((res) => res.json());
+    }
+
+    it("should reject a suspended reviewer", async () => {
+      const { author, reviewer, document } = await buildReviewSetup();
+      await reviewer.update({ suspendedAt: new Date() });
+
+      const res = await requestReview(author, document.id, reviewer.id);
+      const body = await res.json();
+      expect(res.status).toEqual(400);
+      expect(body.message).toEqual(
+        "This user is suspended and cannot review documents"
+      );
+    });
+
+    it("should reject a deleted reviewer", async () => {
+      const { author, reviewer, document } = await buildReviewSetup();
+      await reviewer.destroy();
+
+      const res = await requestReview(author, document.id, reviewer.id);
+      expect(res.status).toEqual(404);
+    });
+
+    it("should show an active reviewer as available", async () => {
+      const { author, reviewer, document } = await buildReviewSetup();
+      await requestReview(author, document.id, reviewer.id);
+
+      const body = await getInfo(author, document.id);
+      expect(body.data.reviewerUnavailable).toBe(false);
+    });
+
+    it("should show a suspended reviewer as unavailable", async () => {
+      const { author, reviewer, document } = await buildReviewSetup();
+      await requestReview(author, document.id, reviewer.id);
+      await reviewer.update({ suspendedAt: new Date() });
+
+      const body = await getInfo(author, document.id);
+      expect(body.data.reviewStatus).toEqual(DocumentReviewStatus.InReview);
+      expect(body.data.reviewerUnavailable).toBe(true);
+    });
+
+    it("should show a deleted reviewer as unavailable", async () => {
+      const { author, reviewer, document } = await buildReviewSetup();
+      await requestReview(author, document.id, reviewer.id);
+      await reviewer.destroy();
+
+      const body = await getInfo(author, document.id);
+      expect(body.data.reviewerId).toEqual(reviewer.id);
+      expect(body.data.reviewerUnavailable).toBe(true);
+    });
+
+    it("should show an unavailable reviewer after changes were requested", async () => {
+      const { author, reviewer, document } = await buildReviewSetup();
+      await requestReview(author, document.id, reviewer.id);
+      await server.post("/api/documents.request_changes", reviewer, {
+        body: { id: document.id },
+      });
+      await reviewer.update({ suspendedAt: new Date() });
+
+      const body = await getInfo(author, document.id);
+      expect(body.data.reviewStatus).toEqual(
+        DocumentReviewStatus.ChangesRequested
+      );
+      expect(body.data.reviewerUnavailable).toBe(true);
+    });
+
+    it("should allow choosing a new reviewer when the reviewer is unavailable", async () => {
+      const { team, author, reviewer, document } = await buildReviewSetup();
+      const newReviewer = await buildUser({ teamId: team.id });
+      await requestReview(author, document.id, reviewer.id);
+      await reviewer.update({ suspendedAt: new Date() });
+
+      const res = await requestReview(author, document.id, newReviewer.id);
+      const body = await res.json();
+      expect(res.status).toEqual(200);
+      expect(body.data.reviewerId).toEqual(newReviewer.id);
+      expect(body.data.reviewerUnavailable).toBe(false);
+    });
+  });
+
+  describe("reviewRequestedAt", () => {
+    it("should return when the review was requested", async () => {
+      const { author, reviewer, document } = await buildReviewSetup();
+      const res = await requestReview(author, document.id, reviewer.id);
+      const body = await res.json();
+
+      const event = await Event.findOne({
+        where: { name: "documents.review_requested", documentId: document.id },
+      });
+      expect(res.status).toEqual(200);
+      expect(body.data.reviewRequestedAt).toEqual(
+        event?.createdAt.toISOString()
+      );
+    });
+
+    it("should show an edit made after the review was requested", async () => {
+      const { author, reviewer, document } = await buildReviewSetup();
+      await requestReview(author, document.id, reviewer.id);
+
+      const updateRes = await server.post("/api/documents.update", author, {
+        body: { id: document.id, text: "Changed after the request" },
+      });
+      expect(updateRes.status).toEqual(200);
+
+      const res = await server.post("/api/documents.info", author, {
+        body: { id: document.id },
+      });
+      const body = await res.json();
+      expect(res.status).toEqual(200);
+      expect(body.data.reviewStatus).toEqual(DocumentReviewStatus.InReview);
+      expect(
+        new Date(body.data.lastEditedAt).getTime() >
+          new Date(body.data.reviewRequestedAt).getTime()
+      ).toBe(true);
+    });
+
+    it("should not return it once the document is no longer in review", async () => {
+      const { author, reviewer, document } = await buildReviewSetup();
+      await requestReview(author, document.id, reviewer.id);
+      await server.post("/api/documents.approve", reviewer, {
+        body: { id: document.id },
+      });
+
+      const res = await server.post("/api/documents.info", author, {
+        body: { id: document.id },
+      });
+      const body = await res.json();
+      expect(body.data.reviewStatus).toEqual(DocumentReviewStatus.Approved);
+      expect(body.data.reviewRequestedAt).toBeUndefined();
+    });
+
+    it("should not return it when the workflow is turned off", async () => {
+      const { team, author, reviewer, document } = await buildReviewSetup();
+      await requestReview(author, document.id, reviewer.id);
+      team.setPreference(TeamPreference.ReviewWorkflow, false);
+      await team.save();
+
+      const res = await server.post("/api/documents.info", author, {
+        body: { id: document.id },
+      });
+      const body = await res.json();
+      expect(body.data.reviewRequestedAt).toBeUndefined();
+    });
+  });
+
   describe("#documents.approve", () => {
     it("should approve a document in review", async () => {
       const { author, reviewer, document } = await buildReviewSetup();

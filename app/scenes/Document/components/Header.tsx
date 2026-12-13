@@ -220,6 +220,20 @@ function DocumentHeader({
               <ReviewStatusBadge document={document} />
             </Action>
           )}
+          {!isRevision &&
+            can.requestReview &&
+            document.isEditedSinceReviewRequested && (
+              <Action>
+                <Tooltip
+                  content={t(
+                    "Request review again so the reviewer sees the latest changes"
+                  )}
+                  placement="bottom"
+                >
+                  <Badge yellow>{t("Edited since review requested")}</Badge>
+                </Tooltip>
+              </Action>
+            )}
           {!isDeleted && !isRevision && can.listViews && (
             <Collaborators
               document={document}

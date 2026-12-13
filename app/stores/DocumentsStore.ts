@@ -684,6 +684,29 @@ export default class DocumentsStore extends Store<Document> {
   requestChanges = (document: Document) =>
     this.performReviewAction("/documents.request_changes", document);
 
+  /**
+   * Adds a document update pushed over the websocket. When its review status
+   * or reviewer changed, its policies are dropped so they are fetched again
+   * wherever the document is shown, and the review actions appear or
+   * disappear without a reload.
+   *
+   * @param data The updated document fields.
+   */
+  @action
+  addFromWebsocket = (data: PartialExcept<Document, "id">) => {
+    const existing = this.get(data.id);
+    const changed = (key: "reviewStatus" | "reviewerId") =>
+      key in data && (data[key] ?? null) !== (existing?.[key] ?? null);
+    const reviewChanged =
+      !!existing && (changed("reviewStatus") || changed("reviewerId"));
+
+    this.add(data);
+
+    if (reviewChanged) {
+      this.rootStore.policies.remove(data.id);
+    }
+  };
+
   private performReviewAction = async (
     path: string,
     document: Document,

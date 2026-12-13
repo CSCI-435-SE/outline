@@ -1889,6 +1889,8 @@
   "In review · {{ reviewerName }}": "In review · {{ reviewerName }}",
   "In review": "In review",
   "In review · Reviewer unavailable": "In review · Reviewer unavailable",
+  "Request review again so the reviewer sees the latest changes": "Request review again so the reviewer sees the latest changes",
+  "Edited since review requested": "Edited since review requested",
   "Approved": "Approved",
   "Review workflow": "Review workflow",
   "When enabled, members can request reviews and reviewers can approve documents": "When enabled, members can request reviews and reviewers can approve documents",
