@@ -1,5 +1,10 @@
 import { EmailSetting } from "@server/models";
-import { buildAdmin, buildUser, buildViewer } from "@server/test/factories";
+import {
+  buildAdmin,
+  buildGuestUser,
+  buildUser,
+  buildViewer,
+} from "@server/test/factories";
 import { getTestServer } from "@server/test/support";
 
 const server = getTestServer();
@@ -91,5 +96,20 @@ describe("#emailSettings.info", () => {
       body: {},
     });
     expect(res.status).toEqual(403);
+  });
+
+  it("refuses a guest (AC2)", async () => {
+    const guest = await buildGuestUser();
+    const res = await server.post("/api/emailSettings.info", guest, {
+      body: {},
+    });
+    expect(res.status).toEqual(403);
+  });
+
+  it("refuses an unauthenticated request with 401 (AC2)", async () => {
+    const res = await server.post("/api/emailSettings.info", { body: {} });
+    const body = await res.json();
+    expect(res.status).toEqual(401);
+    expect(body.message).toEqual("Authentication required");
   });
 });
