@@ -10,11 +10,13 @@ import { randomString } from "@shared/random";
 import { TeamPreference } from "@shared/types";
 import { unicodeCLDRtoBCP47 } from "@shared/utils/date";
 import { Day } from "@shared/utils/time";
+import type { MailSettings } from "@server/emails/mailer";
 import mailer from "@server/emails/mailer";
 import env from "@server/env";
 import Logger from "@server/logging/Logger";
 import Metrics from "@server/logging/Metrics";
 import type { Team } from "@server/models";
+import { EmailSetting } from "@server/models/EmailSetting";
 import Notification from "@server/models/Notification";
 import HTMLHelper from "@server/models/helpers/HTMLHelper";
 import { ProsemirrorHelper } from "@server/models/helpers/ProsemirrorHelper";
@@ -56,9 +58,9 @@ export default abstract class BaseEmail<
    * @param options Options to pass to the Bull queue
    * @returns A promise that resolves once the email is placed on the task queue
    */
-  public schedule(options?: Bull.JobOptions) {
+  public async schedule(options?: Bull.JobOptions) {
     // No-op to schedule emails if SMTP is not configured
-    if (!env.SMTP_FROM_EMAIL) {
+    if (!(await resolveMailSettings()).fromEmail) {
       Logger.info(
         "email",
         `Email ${this.constructor.name} not sent due to missing SMTP_FROM_EMAIL configuration`
@@ -143,6 +145,17 @@ export default abstract class BaseEmail<
       return;
     }
 
+    // Read the settings now rather than when the email was queued, so a change
+    // saved in the meantime applies.
+    const { fromEmail, ...settings } = await resolveMailSettings();
+    if (!fromEmail) {
+      Logger.info(
+        "email",
+        `Email ${templateName} not sent due to missing SMTP_FROM_EMAIL configuration`
+      );
+      return;
+    }
+
     const messageId = notification
       ? Notification.emailMessageId(notification.id)
       : undefined;
@@ -164,7 +177,7 @@ export default abstract class BaseEmail<
       await mailer.sendMail({
         to: this.props.to,
         replyTo: this.replyTo?.(data),
-        from: this.from(data),
+        from: this.from(data, fromEmail),
         subject,
         messageId,
         references,
@@ -179,6 +192,7 @@ export default abstract class BaseEmail<
         headCSS: this.headCSS?.(data),
         unsubscribeUrl: this.unsubscribeUrl?.(data),
         tags: { category: this.category, template: templateName },
+        settings: { ...settings, fromEmail },
       });
       Metrics.increment("email.sent", {
         templateName,
@@ -204,16 +218,11 @@ export default abstract class BaseEmail<
     }
   }
 
-  private from(props: S & T): EmailAddress {
-    invariant(
-      env.SMTP_FROM_EMAIL,
-      "SMTP_FROM_EMAIL is required to send emails"
-    );
-
-    const parsedFrom = addressparser(env.SMTP_FROM_EMAIL)[0];
+  private from(props: S & T, fromEmail: string): EmailAddress {
+    const parsedFrom = addressparser(fromEmail)[0];
     invariant(
       parsedFrom?.address?.includes("@"),
-      `SMTP_FROM_EMAIL is not a valid email address: "${env.SMTP_FROM_EMAIL}"`
+      `SMTP_FROM_EMAIL is not a valid email address: "${fromEmail}"`
     );
     const domain = parsedFrom.address.split("@")[1];
     const customFromName = this.fromName?.(props);
@@ -357,4 +366,20 @@ export default abstract class BaseEmail<
 
     return;
   }
+}
+
+/**
+ * Reads the email settings in effect right now, each saved value taking
+ * precedence over its environment variable.
+ *
+ * @returns the SMTP host, port and from address, where set.
+ */
+async function resolveMailSettings(): Promise<Partial<MailSettings>> {
+  const { host, port, fromEmail } = await EmailSetting.resolve();
+  return {
+    host: typeof host.value === "string" ? host.value : undefined,
+    port: typeof port.value === "number" ? port.value : undefined,
+    fromEmail:
+      typeof fromEmail.value === "string" ? fromEmail.value : undefined,
+  };
 }

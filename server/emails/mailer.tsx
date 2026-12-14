@@ -12,6 +12,16 @@ import { baseStyles } from "./templates/components/EmailLayout";
 
 const useTestEmailService = env.isDevelopment && !env.SMTP_USERNAME;
 
+/** The email settings in effect for one email, read when it is sent. */
+export interface MailSettings {
+  /** The SMTP host, or undefined to use SMTP_SERVICE. */
+  host?: string;
+  /** The SMTP port, or undefined for the nodemailer default. */
+  port?: number;
+  /** The address emails are sent from. */
+  fromEmail: string;
+}
+
 type SendMailOptions = {
   /** The email address being sent to. */
   to: string;
@@ -37,6 +47,8 @@ type SendMailOptions = {
   unsubscribeUrl?: string;
   /** Tags used for reporting, where supported by the email provider. */
   tags?: EmailTags;
+  /** The email settings in effect when the email is sent. */
+  settings: MailSettings;
 };
 
 type EmailTags = {
@@ -53,12 +65,10 @@ type EmailTags = {
   serviceName: "mailer",
 })
 export class Mailer {
-  transporter: Transporter | undefined;
+  /** A transport to a test inbox, used in development without SMTP_USERNAME. */
+  testTransporter: Transporter | undefined;
 
   constructor() {
-    if (env.SMTP_HOST || env.SMTP_SERVICE) {
-      this.transporter = nodemailer.createTransport(this.getOptions());
-    }
     if (useTestEmailService) {
       Logger.info(
         "email",
@@ -74,7 +84,7 @@ export class Mailer {
           return;
         }
 
-        this.transporter = nodemailer.createTransport(options);
+        this.testTransporter = nodemailer.createTransport(options);
       });
     }
   }
@@ -144,7 +154,10 @@ export class Mailer {
    * @returns Message ID header from SMTP server
    */
   sendMail = async (data: SendMailOptions): Promise<void> => {
-    const transporter = this.transporter;
+    // The transport is built for every email so that saved settings apply
+    // without a restart.
+    const transporter =
+      this.testTransporter ?? this.createTransporter(data.settings);
 
     if (env.isDevelopment) {
       Logger.debug(
@@ -182,7 +195,8 @@ export class Mailer {
 
       const info = await transporter.sendMail({
         from: data.from,
-        replyTo: data.replyTo ?? env.SMTP_REPLY_EMAIL ?? env.SMTP_FROM_EMAIL,
+        replyTo:
+          data.replyTo ?? env.SMTP_REPLY_EMAIL ?? data.settings.fromEmail,
         to: data.to,
         messageId: data.messageId,
         references: data.references,
@@ -285,9 +299,24 @@ export class Mailer {
     return /postmark/i.test(this.provider);
   }
 
-  private getOptions(): SMTPTransport.Options {
-    // nodemailer will use the service config to determine host/port
-    if (env.SMTP_SERVICE) {
+  /**
+   * Creates an SMTP transport for the given settings.
+   *
+   * @param settings the email settings in effect.
+   * @returns the transport, or undefined if no SMTP server is configured.
+   */
+  private createTransporter(settings: MailSettings): Transporter | undefined {
+    if (!settings.host && !env.SMTP_SERVICE) {
+      return undefined;
+    }
+    return nodemailer.createTransport(this.getOptions(settings));
+  }
+
+  private getOptions(settings: MailSettings): SMTPTransport.Options {
+    // nodemailer will use the service config to determine host/port. SMTP_HOST
+    // and SMTP_SERVICE cannot both be set, so a host here was saved by an admin
+    // and takes precedence over the service.
+    if (env.SMTP_SERVICE && !settings.host) {
       return {
         service: env.SMTP_SERVICE,
         auth: {
@@ -299,8 +328,8 @@ export class Mailer {
 
     return {
       name: env.SMTP_NAME,
-      host: env.SMTP_HOST,
-      port: env.SMTP_PORT,
+      host: settings.host,
+      port: settings.port,
       // If not explicitly configured we default to using TLS in production
       secure: env.SMTP_SECURE ?? env.isProduction,
       // Allow connections with no authentication if no username is provided
