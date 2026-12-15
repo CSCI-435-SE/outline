@@ -1,5 +1,8 @@
+import { QueryTypes } from "sequelize";
+import env from "@server/env";
 import type { User } from "@server/models";
 import { EmailSetting, Event } from "@server/models";
+import { sequelize } from "@server/storage/database";
 import {
   buildAdmin,
   buildGuestUser,
@@ -9,6 +12,8 @@ import {
 import { getTestServer } from "@server/test/support";
 
 const server = getTestServer();
+
+const PASSWORD = "pw-xxxxxxxxxxxx";
 
 const readVersion = async (admin: User) => {
   const res = await server.post("/api/emailSettings.info", admin, {
@@ -73,6 +78,47 @@ describe("#emailSettings.info", () => {
     expect(body.data).not.toHaveProperty("password");
     expect(body.data.settings).not.toHaveProperty("password");
     expect(typeof body.data.passwordSet).toBe("boolean");
+  });
+
+  it("reports an admin password without returning it (AC1, AC5)", async () => {
+    const admin = await buildAdmin();
+    await EmailSetting.create({
+      key: "password",
+      value: "set",
+      secret: PASSWORD,
+      updatedById: admin.id,
+    });
+
+    const res = await server.post("/api/emailSettings.info", admin, {
+      body: {},
+    });
+    const body = await res.json();
+
+    expect(body.data.passwordSet).toBe(true);
+    expect(body.data.passwordSource).toEqual("admin");
+    expect(JSON.stringify(body)).not.toContain(PASSWORD);
+  });
+
+  it("reports where the password comes from (AC1)", async () => {
+    const admin = await buildAdmin();
+    const original = env.SMTP_PASSWORD;
+    try {
+      env.SMTP_PASSWORD = "env-password-value";
+      let res = await server.post("/api/emailSettings.info", admin, {
+        body: {},
+      });
+      let body = await res.json();
+      expect(body.data.passwordSource).toEqual("environment");
+      expect(JSON.stringify(body)).not.toContain("env-password-value");
+
+      env.SMTP_PASSWORD = undefined;
+      res = await server.post("/api/emailSettings.info", admin, { body: {} });
+      body = await res.json();
+      expect(body.data.passwordSet).toBe(false);
+      expect(body.data.passwordSource).toBeNull();
+    } finally {
+      env.SMTP_PASSWORD = original;
+    }
   });
 
   it("changes the version when a setting changes (AC6)", async () => {
@@ -187,17 +233,64 @@ describe("#emailSettings.update", () => {
     expect(await EmailSetting.count()).toEqual(0);
   });
 
-  it("rejects a password field instead of ignoring it (AC5 deferred)", async () => {
+  it("stores a new password encrypted and never returns it (AC5)", async () => {
     const admin = await buildAdmin();
-    const version = await readVersion(admin);
 
     const res = await update(admin, {
-      version,
-      settings: { password: "not-stored" },
+      version: await readVersion(admin),
+      settings: { password: PASSWORD },
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.passwordSet).toBe(true);
+    expect(body.data.passwordSource).toEqual("admin");
+    expect(JSON.stringify(body)).not.toContain(PASSWORD);
+
+    const [row] = await sequelize.query<{ secret: Buffer }>(
+      `SELECT secret FROM email_settings WHERE key = 'password'`,
+      { type: QueryTypes.SELECT }
+    );
+    expect(row.secret.toString("utf8")).not.toContain(PASSWORD);
+    const stored = await EmailSetting.findOne({ where: { key: "password" } });
+    expect(stored?.secret).toEqual(PASSWORD);
+  });
+
+  it("keeps the existing password when it is left blank (AC5)", async () => {
+    const admin = await buildAdmin();
+    await update(admin, {
+      version: await readVersion(admin),
+      settings: { password: PASSWORD },
     });
 
-    expect(res.status).toEqual(400);
-    expect(await EmailSetting.count()).toEqual(0);
+    const res = await update(admin, {
+      version: await readVersion(admin),
+      settings: { password: "", host: "smtp.example.com" },
+    });
+
+    expect(res.status).toEqual(200);
+    const password = await EmailSetting.findOne({ where: { key: "password" } });
+    expect(password?.secret).toEqual(PASSWORD);
+    const host = await EmailSetting.findOne({ where: { key: "host" } });
+    expect(host?.value).toEqual("smtp.example.com");
+  });
+
+  it("replaces the password when a new one is sent (AC5)", async () => {
+    const admin = await buildAdmin();
+    await update(admin, {
+      version: await readVersion(admin),
+      settings: { password: PASSWORD },
+    });
+
+    const res = await update(admin, {
+      version: await readVersion(admin),
+      settings: { password: "pw-new-yyyyyyyy" },
+    });
+
+    expect(res.status).toEqual(200);
+    const stored = await EmailSetting.findOne({ where: { key: "password" } });
+    expect(stored?.secret).toEqual("pw-new-yyyyyyyy");
+    expect(await EmailSetting.count({ where: { key: "password" } })).toEqual(1);
   });
 
   it("rejects a request based on an out-of-date version with 409 (AC6)", async () => {
@@ -295,6 +388,26 @@ describe("#emailSettings.reset", () => {
     expect(remaining.map((row) => row.key)).toEqual(["port"]);
   });
 
+  it("removes the stored password (AC5, AC8)", async () => {
+    const admin = await buildAdmin();
+    await EmailSetting.create({
+      key: "password",
+      value: "set",
+      secret: PASSWORD,
+      updatedById: admin.id,
+    });
+
+    const res = await reset(admin, {
+      version: await readVersion(admin),
+      key: "password",
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(await EmailSetting.count({ where: { key: "password" } })).toEqual(0);
+    expect(["environment", null]).toContain(body.data.passwordSource);
+  });
+
   it("rejects a reset based on an out-of-date version with 409 (AC8, AC6)", async () => {
     const admin = await buildAdmin();
     await EmailSetting.create({
@@ -320,7 +433,7 @@ describe("#emailSettings.reset", () => {
 
     const res = await reset(admin, {
       version: await readVersion(admin),
-      key: "password",
+      key: "username",
     });
 
     expect(res.status).toEqual(400);
@@ -334,6 +447,7 @@ describe("#emailSettings.reset", () => {
     expect(res.status).toEqual(403);
   });
 });
+
 describe("event log (AC7)", () => {
   beforeEach(async () => {
     await EmailSetting.destroy({ where: {}, truncate: true });
@@ -378,6 +492,32 @@ describe("event log (AC7)", () => {
     );
     expect(stored).not.toContain("private-host.example.com");
     expect(stored).not.toContain("private@example.com");
+  });
+
+  it("records that the password changed without its value (AC5, AC7)", async () => {
+    const admin = await buildAdmin();
+
+    await update(admin, {
+      version: await readVersion(admin),
+      settings: { password: PASSWORD },
+    });
+
+    const events = await eventsFor(admin, "email_settings.update");
+    expect(events).toHaveLength(1);
+    expect(events[0].data).toEqual({ keys: ["password"] });
+    expect(JSON.stringify(events[0].data)).not.toContain(PASSWORD);
+  });
+
+  it("records nothing when only a blank password is sent (AC5, AC7)", async () => {
+    const admin = await buildAdmin();
+
+    const res = await update(admin, {
+      version: await readVersion(admin),
+      settings: { password: "" },
+    });
+
+    expect(res.status).toEqual(200);
+    expect(await eventsFor(admin, "email_settings.update")).toHaveLength(0);
   });
 
   it("records nothing when the save is rejected as invalid (AC7)", async () => {

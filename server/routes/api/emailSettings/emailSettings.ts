@@ -26,7 +26,7 @@ const CONFLICT_MESSAGE =
 /**
  * Reads the current email settings in the shape the API returns.
  *
- * @returns the version, each setting with its source, and whether a password is set.
+ * @returns the version, each setting with its source, and the password state.
  */
 async function presentState() {
   // Read the stored rows before resolving the values, so the version can only
@@ -34,6 +34,9 @@ async function presentState() {
   // the next save, never a silent overwrite.
   const stored = await EmailSetting.findAll();
   const resolved = await EmailSetting.resolve();
+
+  const adminPassword = stored.some((row) => row.key === "password");
+  const environmentPassword = !!env.SMTP_PASSWORD;
 
   return {
     version: emailSettingsVersion(stored),
@@ -43,9 +46,13 @@ async function presentState() {
         { value: setting.value ?? null, source: setting.source },
       ])
     ),
-    // The password is never returned, only whether one is configured. Until
-    // an admin password can be stored, this reflects the environment.
-    passwordSet: !!env.SMTP_PASSWORD,
+    // The password is never returned, only whether one is set and where from.
+    passwordSet: adminPassword || environmentPassword,
+    passwordSource: adminPassword
+      ? "admin"
+      : environmentPassword
+        ? "environment"
+        : null,
   };
 }
 
@@ -84,6 +91,35 @@ router.post(
         if (value === undefined) {
           continue;
         }
+
+        if (key === "password") {
+          // A blank password means "keep the current one".
+          if (typeof value !== "string" || value === "") {
+            continue;
+          }
+          const existing = rows.find((row) => row.key === "password");
+          if (existing) {
+            if (existing.secret === value) {
+              continue;
+            }
+            existing.secret = value;
+            existing.updatedById = user.id;
+            await existing.save({ transaction });
+          } else {
+            await EmailSetting.create(
+              {
+                key: "password",
+                value: "set",
+                secret: value,
+                updatedById: user.id,
+              },
+              { transaction }
+            );
+          }
+          changed.push("password");
+          continue;
+        }
+
         const existing = rows.find((row) => row.key === key);
         try {
           if (existing) {
