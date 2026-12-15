@@ -1,5 +1,5 @@
 import type { User } from "@server/models";
-import { EmailSetting } from "@server/models";
+import { EmailSetting, Event } from "@server/models";
 import {
   buildAdmin,
   buildGuestUser,
@@ -332,5 +332,132 @@ describe("#emailSettings.reset", () => {
     const res = await reset(member, { version: "anything", key: "host" });
 
     expect(res.status).toEqual(403);
+  });
+});
+describe("event log (AC7)", () => {
+  beforeEach(async () => {
+    await EmailSetting.destroy({ where: {}, truncate: true });
+  });
+
+  const eventsFor = (admin: User, name: string) =>
+    Event.findAll({ where: { name, teamId: admin.teamId } });
+
+  it("records who changed which settings (AC7)", async () => {
+    const admin = await buildAdmin();
+
+    const res = await update(admin, {
+      version: await readVersion(admin),
+      settings: { host: "smtp.example.com", port: 587 },
+    });
+    expect(res.status).toEqual(200);
+
+    const events = await eventsFor(admin, "email_settings.update");
+    expect(events).toHaveLength(1);
+    expect(events[0].actorId).toEqual(admin.id);
+    expect(events[0].data?.keys).toEqual(
+      expect.arrayContaining(["host", "port"])
+    );
+    expect(events[0].data?.keys).toHaveLength(2);
+    expect(events[0].createdAt).toBeInstanceOf(Date);
+  });
+
+  it("never stores the saved values in the event (AC7)", async () => {
+    const admin = await buildAdmin();
+
+    await update(admin, {
+      version: await readVersion(admin),
+      settings: {
+        host: "private-host.example.com",
+        fromEmail: "private@example.com",
+      },
+    });
+
+    const events = await eventsFor(admin, "email_settings.update");
+    const stored = JSON.stringify(
+      events.map((event) => ({ data: event.data, changes: event.changes }))
+    );
+    expect(stored).not.toContain("private-host.example.com");
+    expect(stored).not.toContain("private@example.com");
+  });
+
+  it("records nothing when the save is rejected as invalid (AC7)", async () => {
+    const admin = await buildAdmin();
+
+    const res = await update(admin, {
+      version: await readVersion(admin),
+      settings: { host: "smtp.example.com", port: 70000 },
+    });
+
+    expect(res.status).toEqual(400);
+    expect(await eventsFor(admin, "email_settings.update")).toHaveLength(0);
+  });
+
+  it("records nothing when the save is rejected as stale (AC7)", async () => {
+    const first = await buildAdmin();
+    const second = await buildAdmin();
+    const staleVersion = await readVersion(second);
+    await update(first, {
+      version: await readVersion(first),
+      settings: { host: "smtp.first.example.com" },
+    });
+
+    const res = await update(second, {
+      version: staleVersion,
+      settings: { fromEmail: "second@example.com" },
+    });
+
+    expect(res.status).toEqual(409);
+    expect(await eventsFor(second, "email_settings.update")).toHaveLength(0);
+  });
+
+  it("records nothing when a value is saved unchanged (AC7)", async () => {
+    const admin = await buildAdmin();
+    await update(admin, {
+      version: await readVersion(admin),
+      settings: { host: "smtp.example.com" },
+    });
+
+    const res = await update(admin, {
+      version: await readVersion(admin),
+      settings: { host: "smtp.example.com" },
+    });
+
+    expect(res.status).toEqual(200);
+    expect(await eventsFor(admin, "email_settings.update")).toHaveLength(1);
+  });
+
+  it("records a reset with the setting name only (AC7, AC8)", async () => {
+    const admin = await buildAdmin();
+    await EmailSetting.create({
+      key: "host",
+      value: "private-host.example.com",
+      updatedById: admin.id,
+    });
+
+    const res = await reset(admin, {
+      version: await readVersion(admin),
+      key: "host",
+    });
+    expect(res.status).toEqual(200);
+
+    const events = await eventsFor(admin, "email_settings.reset");
+    expect(events).toHaveLength(1);
+    expect(events[0].actorId).toEqual(admin.id);
+    expect(events[0].data).toEqual({ keys: ["host"] });
+    expect(JSON.stringify(events[0].data)).not.toContain(
+      "private-host.example.com"
+    );
+  });
+
+  it("records nothing when there is nothing to reset (AC7)", async () => {
+    const admin = await buildAdmin();
+
+    const res = await reset(admin, {
+      version: await readVersion(admin),
+      key: "host",
+    });
+
+    expect(res.status).toEqual(200);
+    expect(await eventsFor(admin, "email_settings.reset")).toHaveLength(0);
   });
 });

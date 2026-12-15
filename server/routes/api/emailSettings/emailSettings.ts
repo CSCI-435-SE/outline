@@ -7,7 +7,7 @@ import { ValidationError } from "@server/errors";
 import auth from "@server/middlewares/authentication";
 import { rateLimiter } from "@server/middlewares/rateLimiter";
 import validate from "@server/middlewares/validate";
-import { EmailSetting } from "@server/models";
+import { EmailSetting, Event } from "@server/models";
 import type { EmailSettingKey } from "@server/models/EmailSetting";
 import { sequelize } from "@server/storage/database";
 import type { APIContext } from "@server/types";
@@ -78,6 +78,8 @@ router.post(
         return true;
       }
 
+      const changed: string[] = [];
+
       for (const [key, value] of Object.entries(settings)) {
         if (value === undefined) {
           continue;
@@ -98,6 +100,7 @@ router.post(
               { transaction }
             );
           }
+          changed.push(key);
         } catch (err) {
           if (err instanceof SequelizeValidationError) {
             // Throwing rolls back the whole transaction, so nothing is saved.
@@ -105,6 +108,16 @@ router.post(
           }
           throw err;
         }
+      }
+
+      if (changed.length) {
+        // Only the names of the changed settings are recorded, never values.
+        await Event.createFromContext(
+          ctx,
+          { name: "email_settings.update", data: { keys: changed } },
+          {},
+          { transaction }
+        );
       }
       return false;
     });
@@ -138,7 +151,15 @@ router.post(
         return true;
       }
 
-      await EmailSetting.destroy({ where: { key }, transaction });
+      const removed = await EmailSetting.destroy({ where: { key }, transaction });
+      if (removed > 0) {
+        await Event.createFromContext(
+          ctx,
+          { name: "email_settings.reset", data: { keys: [key] } },
+          {},
+          { transaction }
+        );
+      }
       return false;
     });
 
