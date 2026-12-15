@@ -35,6 +35,7 @@ const Applications = lazy(() => import("~/scenes/Settings/Applications"));
 const APIAndAccess = lazy(() => import("~/scenes/Settings/APIAndAccess"));
 const Authentication = lazy(() => import("~/scenes/Settings/Authentication"));
 const Details = lazy(() => import("~/scenes/Settings/Details"));
+const Email = lazy(() => import("~/scenes/Settings/Email"));
 const Export = lazy(() => import("~/scenes/Settings/Export"));
 const Features = lazy(() => import("~/scenes/Settings/Features"));
 const Groups = lazy(() => import("~/scenes/Settings/Groups"));
@@ -143,6 +144,15 @@ const useSettingsConfig = () => {
         enabled: can.update,
         group: t("Workspace"),
         icon: ShieldIcon,
+      },
+      {
+        name: t("Email"),
+        path: settingsPath("email"),
+        component: Email.Component,
+        preload: Email.preload,
+        enabled: can.update,
+        group: t("Workspace"),
+        icon: EmailIcon,
       },
       {
         name: t("AI"),

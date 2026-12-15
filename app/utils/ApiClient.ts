@@ -12,6 +12,7 @@ import {
   AuthorizationError,
   BadGatewayError,
   BadRequestError,
+  ConflictError,
   NetworkError,
   NotFoundError,
   OfflineError,
@@ -295,6 +296,10 @@ class ApiClient {
 
     if (response.status === 404) {
       throw new NotFoundError(error.message);
+    }
+
+    if (response.status === 409) {
+      throw new ConflictError(error.message);
     }
 
     if (response.status === 503) {
