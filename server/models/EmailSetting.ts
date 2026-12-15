@@ -12,6 +12,7 @@ import Logger from "@server/logging/Logger";
 import { isMailboxAddress } from "@server/utils/validators";
 import User from "./User";
 import IdModel from "./base/IdModel";
+import Encrypted from "./decorators/Encrypted";
 import Fix from "./decorators/Fix";
 
 /**
@@ -37,6 +38,7 @@ export class EmailSetting extends IdModel<
   /**
    * Works out the effective value of every email setting. An admin value wins
    * over the environment variable, and each value reports where it came from.
+   * The password is not included, it is never read back through this method.
    *
    * @returns the effective value and source of each setting.
    */
@@ -70,11 +72,16 @@ export class EmailSetting extends IdModel<
 
   /** The name of the setting, for example "host". */
   @Column(DataType.STRING)
-  key: EmailSettingKey;
+  key: StoredEmailSettingKey;
 
-  /** The saved value of the setting. */
+  /** The saved value of the setting. For the password this is only a marker. */
   @Column(DataType.JSONB)
   value: string | number;
+
+  /** The encrypted secret. Only the "password" setting uses it. */
+  @Column(DataType.BLOB)
+  @Encrypted
+  secret: string | null;
 
   // associations
 
@@ -89,8 +96,11 @@ export class EmailSetting extends IdModel<
   updatedById: string | null;
 }
 
-/** The email settings that an admin can save. */
+/** The email settings that an admin can save and read back. */
 export type EmailSettingKey = "host" | "port" | "fromEmail";
+
+/** Every key that can be stored, including the encrypted password. */
+export type StoredEmailSettingKey = EmailSettingKey | "password";
 
 /** Where the effective value of an email setting came from. */
 export type EmailSettingSource = "admin" | "environment";
@@ -133,7 +143,10 @@ function environmentValues(): Record<
  * @param value the value to check.
  * @returns true if the value can be saved, false otherwise.
  */
-function isValidEmailSettingValue(key: EmailSettingKey, value: unknown) {
+function isValidEmailSettingValue(
+  key: StoredEmailSettingKey,
+  value: unknown
+) {
   switch (key) {
     case "host":
       return typeof value === "string" && value.trim() !== "";
@@ -146,6 +159,9 @@ function isValidEmailSettingValue(key: EmailSettingKey, value: unknown) {
       );
     case "fromEmail":
       return typeof value === "string" && isMailboxAddress(value);
+    case "password":
+      // The real password lives in the encrypted secret column, this is a marker.
+      return value === "set";
     default:
       return false;
   }
