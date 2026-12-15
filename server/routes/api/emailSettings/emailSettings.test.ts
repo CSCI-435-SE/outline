@@ -1,3 +1,4 @@
+import type { User } from "@server/models";
 import { EmailSetting } from "@server/models";
 import {
   buildAdmin,
@@ -8,6 +9,19 @@ import {
 import { getTestServer } from "@server/test/support";
 
 const server = getTestServer();
+
+const readVersion = async (admin: User) => {
+  const res = await server.post("/api/emailSettings.info", admin, {
+    body: {},
+  });
+  return (await res.json()).data.version as string;
+};
+
+const update = (admin: User, body: object) =>
+  server.post("/api/emailSettings.update", admin, { body });
+
+const reset = (admin: User, body: object) =>
+  server.post("/api/emailSettings.reset", admin, { body });
 
 describe("#emailSettings.info", () => {
   beforeEach(async () => {
@@ -63,12 +77,7 @@ describe("#emailSettings.info", () => {
 
   it("changes the version when a setting changes (AC6)", async () => {
     const admin = await buildAdmin();
-    const read = async () =>
-      (
-        await (
-          await server.post("/api/emailSettings.info", admin, { body: {} })
-        ).json()
-      ).data.version;
+    const read = async () => readVersion(admin);
 
     const first = await read();
     expect(await read()).toEqual(first);
@@ -111,5 +120,217 @@ describe("#emailSettings.info", () => {
     const body = await res.json();
     expect(res.status).toEqual(401);
     expect(body.message).toEqual("Authentication required");
+  });
+});
+
+describe("#emailSettings.update", () => {
+  beforeEach(async () => {
+    await EmailSetting.destroy({ where: {}, truncate: true });
+  });
+
+  it("saves a valid change and returns the new state (AC3)", async () => {
+    const admin = await buildAdmin();
+    const version = await readVersion(admin);
+
+    const res = await update(admin, {
+      version,
+      settings: { fromEmail: "noreply@example.com" },
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.settings.fromEmail).toEqual({
+      value: "noreply@example.com",
+      source: "admin",
+    });
+    expect(body.data.version).not.toEqual(version);
+    const stored = await EmailSetting.findOne({ where: { key: "fromEmail" } });
+    expect(stored?.value).toEqual("noreply@example.com");
+    expect(stored?.updatedById).toEqual(admin.id);
+  });
+
+  it("saves several valid settings in one request (AC3)", async () => {
+    const admin = await buildAdmin();
+    const version = await readVersion(admin);
+
+    const res = await update(admin, {
+      version,
+      settings: { host: "smtp.example.com", port: 587 },
+    });
+
+    expect(res.status).toEqual(200);
+    expect(await EmailSetting.count()).toEqual(2);
+  });
+
+  it("rejects an invalid value with a message naming the field (AC4)", async () => {
+    const admin = await buildAdmin();
+    const version = await readVersion(admin);
+
+    const res = await update(admin, { version, settings: { port: 70000 } });
+    const body = await res.json();
+
+    expect(res.status).toEqual(400);
+    expect(body.message).toContain("port");
+    expect(await EmailSetting.count()).toEqual(0);
+  });
+
+  it("saves nothing when one field in the request is invalid (AC4)", async () => {
+    const admin = await buildAdmin();
+    const version = await readVersion(admin);
+
+    const res = await update(admin, {
+      version,
+      settings: { host: "smtp.example.com", port: 70000 },
+    });
+
+    expect(res.status).toEqual(400);
+    expect(await EmailSetting.count()).toEqual(0);
+  });
+
+  it("rejects a password field instead of ignoring it (AC5 deferred)", async () => {
+    const admin = await buildAdmin();
+    const version = await readVersion(admin);
+
+    const res = await update(admin, {
+      version,
+      settings: { password: "not-stored" },
+    });
+
+    expect(res.status).toEqual(400);
+    expect(await EmailSetting.count()).toEqual(0);
+  });
+
+  it("rejects a request based on an out-of-date version with 409 (AC6)", async () => {
+    const first = await buildAdmin();
+    const second = await buildAdmin();
+    const staleVersion = await readVersion(second);
+
+    const winner = await update(first, {
+      version: await readVersion(first),
+      settings: { host: "smtp.first.example.com" },
+    });
+    expect(winner.status).toEqual(200);
+
+    const res = await update(second, {
+      version: staleVersion,
+      settings: { fromEmail: "second@example.com" },
+    });
+
+    expect(res.status).toEqual(409);
+    expect(
+      await EmailSetting.findOne({ where: { key: "fromEmail" } })
+    ).toBeNull();
+    const host = await EmailSetting.findOne({ where: { key: "host" } });
+    expect(host?.value).toEqual("smtp.first.example.com");
+  });
+
+  it("requires the version the client last read (AC6)", async () => {
+    const admin = await buildAdmin();
+
+    const res = await update(admin, {
+      settings: { host: "smtp.example.com" },
+    });
+
+    expect(res.status).toEqual(400);
+    expect(await EmailSetting.count()).toEqual(0);
+  });
+
+  it("refuses a member (AC2)", async () => {
+    const member = await buildUser();
+
+    const res = await update(member, {
+      version: "anything",
+      settings: { host: "smtp.example.com" },
+    });
+
+    expect(res.status).toEqual(403);
+    expect(await EmailSetting.count()).toEqual(0);
+  });
+});
+
+describe("#emailSettings.reset", () => {
+  beforeEach(async () => {
+    await EmailSetting.destroy({ where: {}, truncate: true });
+  });
+
+  it("removes the admin value and returns the environment value (AC8)", async () => {
+    const admin = await buildAdmin();
+    await EmailSetting.create({
+      key: "host",
+      value: "smtp.example.com",
+      updatedById: admin.id,
+    });
+
+    const res = await reset(admin, {
+      version: await readVersion(admin),
+      key: "host",
+    });
+    const body = await res.json();
+
+    expect(res.status).toEqual(200);
+    expect(body.data.settings.host.source).toEqual("environment");
+    expect(await EmailSetting.count()).toEqual(0);
+  });
+
+  it("keeps the other settings when one is reset (AC8)", async () => {
+    const admin = await buildAdmin();
+    await EmailSetting.create({
+      key: "host",
+      value: "smtp.example.com",
+      updatedById: admin.id,
+    });
+    await EmailSetting.create({
+      key: "port",
+      value: 587,
+      updatedById: admin.id,
+    });
+
+    const res = await reset(admin, {
+      version: await readVersion(admin),
+      key: "host",
+    });
+
+    expect(res.status).toEqual(200);
+    const remaining = await EmailSetting.findAll();
+    expect(remaining.map((row) => row.key)).toEqual(["port"]);
+  });
+
+  it("rejects a reset based on an out-of-date version with 409 (AC8, AC6)", async () => {
+    const admin = await buildAdmin();
+    await EmailSetting.create({
+      key: "host",
+      value: "smtp.example.com",
+      updatedById: admin.id,
+    });
+    const staleVersion = await readVersion(admin);
+    await EmailSetting.create({
+      key: "port",
+      value: 587,
+      updatedById: admin.id,
+    });
+
+    const res = await reset(admin, { version: staleVersion, key: "host" });
+
+    expect(res.status).toEqual(409);
+    expect(await EmailSetting.count()).toEqual(2);
+  });
+
+  it("rejects an unknown setting name (AC8)", async () => {
+    const admin = await buildAdmin();
+
+    const res = await reset(admin, {
+      version: await readVersion(admin),
+      key: "password",
+    });
+
+    expect(res.status).toEqual(400);
+  });
+
+  it("refuses a member (AC2)", async () => {
+    const member = await buildUser();
+
+    const res = await reset(member, { version: "anything", key: "host" });
+
+    expect(res.status).toEqual(403);
   });
 });
