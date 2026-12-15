@@ -1,5 +1,6 @@
 import * as React from "react";
 import { useDropzone } from "react-dropzone";
+import type { FileRejection } from "react-dropzone";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import styled from "styled-components";
@@ -9,6 +10,7 @@ import { bytesToHumanReadable } from "@shared/utils/files";
 import { AttachmentValidation } from "@shared/validations";
 import Text from "~/components/Text";
 import { VStack } from "~/components/primitives/VStack";
+import { EmojiExtensionContentTypes, normalizeEmojiFile } from "~/utils/emoji";
 
 interface UseEmojiFileUploadOptions {
   /** Optional callback fired after a valid file is selected. */
@@ -25,18 +27,16 @@ export function useEmojiFileUpload(options?: UseEmojiFileUploadOptions) {
 
   const handleFileSelection = React.useCallback(
     (selected: File) => {
-      const isValidType = AttachmentValidation.emojiContentTypes.includes(
-        selected.type
-      );
+      const normalized = normalizeEmojiFile(selected);
 
-      if (!isValidType) {
+      if (!normalized) {
         toast.error(
           t("File type not supported. Please use PNG, JPG, GIF, or WebP.")
         );
         return;
       }
 
-      if (selected.size > AttachmentValidation.emojiMaxFileSize) {
+      if (normalized.size > AttachmentValidation.emojiMaxFileSize) {
         toast.error(
           t("File size too large. Maximum size is {{ size }}.", {
             size: bytesToHumanReadable(AttachmentValidation.emojiMaxFileSize),
@@ -45,16 +45,20 @@ export function useEmojiFileUpload(options?: UseEmojiFileUploadOptions) {
         return;
       }
 
-      setFile(selected);
-      options?.onFileSelected?.(selected);
+      setFile(normalized);
+      options?.onFileSelected?.(normalized);
     },
     [t, options]
   );
 
+  // Route both accepted and rejected files through handleFileSelection so the
+  // user always receives feedback, rather than rejected files being dropped
+  // silently by react-dropzone.
   const handleDrop = React.useCallback(
-    (acceptedFiles: File[]) => {
-      if (acceptedFiles.length > 0) {
-        handleFileSelection(acceptedFiles[0]);
+    (acceptedFiles: File[], fileRejections: FileRejection[]) => {
+      const selected = acceptedFiles[0] ?? fileRejections[0]?.file;
+      if (selected) {
+        handleFileSelection(selected);
       }
     },
     [handleFileSelection]
@@ -74,9 +78,10 @@ export function useEmojiFileUpload(options?: UseEmojiFileUploadOptions) {
   }, [handleFileSelection]);
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
-    onDropAccepted: handleDrop,
-    accept: AttachmentValidation.emojiContentTypes,
-    maxSize: AttachmentValidation.emojiMaxFileSize,
+    onDrop: handleDrop,
+    // Include extensions so files with a missing or unexpected MIME type are
+    // still selectable in the native file picker.
+    accept: AcceptedFileTypes,
     maxFiles: 1,
   });
 
@@ -138,6 +143,13 @@ export function EmojiImageDropZone({
     </DropZone>
   );
 }
+
+const AcceptedFileTypes = [
+  ...AttachmentValidation.emojiContentTypes,
+  "image/x-png",
+  "image/pjpeg",
+  ...Object.keys(EmojiExtensionContentTypes).map((ext) => `.${ext}`),
+];
 
 const DropZone = styled.div`
   border: 2px dashed ${s("inputBorder")};
