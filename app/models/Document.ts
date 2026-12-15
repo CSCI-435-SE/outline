@@ -102,6 +102,20 @@ export default class Document extends ArchivableModel implements Searchable {
   reviewRequestedById: string | null | undefined;
 
   /**
+   * When the current review was requested, ISO 8601. Only present on a
+   * single fetched document that is in review.
+   */
+  @observable
+  reviewRequestedAt: string | null | undefined;
+
+  /**
+   * Whether the reviewer is suspended or deleted. Only present on a single
+   * fetched document that is in review, and not updated live.
+   */
+  @observable
+  reviewerUnavailable: boolean | undefined;
+
+  /**
    * An optional explanation left by the user who archived the document.
    */
   @observable
@@ -391,15 +405,45 @@ export default class Document extends ArchivableModel implements Searchable {
   }
 
   /**
+   * Whether the document has a reviewer who is not suspended or deleted.
+   */
+  @computed
+  get hasAvailableReviewer(): boolean {
+    return !!this.reviewerId && !this.reviewerUnavailable;
+  }
+
+  /**
+   * Whether the document was edited after it was sent for review, so the
+   * reviewer may not be looking at the latest version.
+   */
+  @computed
+  get isEditedSinceReviewRequested(): boolean {
+    if (
+      this.visibleReviewStatus !== DocumentReviewStatus.InReview ||
+      !this.reviewRequestedAt ||
+      !this.lastEditedAt
+    ) {
+      return false;
+    }
+    return (
+      new Date(this.lastEditedAt).getTime() >
+      new Date(this.reviewRequestedAt).getTime()
+    );
+  }
+
+  /**
    * Whether the document is waiting on its author to send it back to the same
-   * reviewer, after changes were requested or an approval was lost to an edit.
+   * reviewer, after changes were requested, an approval was lost to an edit,
+   * or it was edited while in review. Not offered when the reviewer is
+   * unavailable, a different reviewer must be chosen instead.
    */
   @computed
   get canRequestReviewAgain(): boolean {
     return (
-      !!this.reviewerId &&
+      this.hasAvailableReviewer &&
       (this.visibleReviewStatus === DocumentReviewStatus.ChangesRequested ||
-        this.visibleReviewStatus === DocumentReviewStatus.Draft)
+        this.visibleReviewStatus === DocumentReviewStatus.Draft ||
+        this.isEditedSinceReviewRequested)
     );
   }
 

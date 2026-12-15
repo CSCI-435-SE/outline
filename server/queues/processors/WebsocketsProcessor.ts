@@ -128,7 +128,7 @@ export default class WebsocketsProcessor {
           return;
         }
 
-        const documentToPresent = await presentDocument(undefined, document);
+        const documentToPresent = await this.presentDocumentForSocket(document);
 
         const channels = await this.getDocumentEventChannels(event, document);
 
@@ -219,19 +219,22 @@ export default class WebsocketsProcessor {
         if (!document) {
           return;
         }
-        const data = await presentDocument(undefined, document);
+        const data = await this.presentDocumentForSocket(document);
         const channels = await this.getDocumentEventChannels(event, document);
         return socketio.to(channels).emit(event.name, data);
       }
 
       // Clients treat a review like any other change to the document's
       // properties, so it is sent as an update.
-      case "documents.review": {
+      case "documents.review":
+      case "documents.review_requested":
+      case "documents.review_approved":
+      case "documents.review_changes_requested": {
         const document = await Document.findByPk(event.documentId);
         if (!document) {
           return;
         }
-        const data = await presentDocument(undefined, document);
+        const data = await this.presentDocumentForSocket(document);
         const channels = await this.getDocumentEventChannels(event, document);
         return socketio.to(channels).emit("documents.update", data);
       }
@@ -967,6 +970,18 @@ export default class WebsocketsProcessor {
     }
 
     return channels;
+  }
+
+  /**
+   * Presents a document for a websocket message. There is no request context,
+   * so the team is loaded to decide whether review fields are included.
+   *
+   * @param document The document to present.
+   * @returns The presented document.
+   */
+  private async presentDocumentForSocket(document: Document) {
+    const team = await Team.findByPk(document.teamId);
+    return presentDocument(undefined, document, { team });
   }
 
   private async getDocumentEventChannels(

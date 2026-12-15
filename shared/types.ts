@@ -535,6 +535,8 @@ export enum NotificationEventType {
   ExportCompleted = "emails.export_completed",
   RequestDocumentAccess = "access_requests.create",
   CredentialDetected = "documents.credential_detected",
+  ReviewRequested = "documents.review_requested",
+  ReviewCompleted = "documents.review_completed",
 }
 
 export enum NotificationChannelType {
@@ -547,6 +549,8 @@ export type NotificationData = {
   emoji?: string;
   /** Names of credential types detected, never the credential values. */
   credentialTypes?: string[];
+  /** For a completed review, whether it was approved or changes requested. */
+  approved?: boolean;
 };
 
 export type NotificationSettings = {
@@ -578,6 +582,8 @@ export const NotificationEventDefaults: Record<NotificationEventType, boolean> =
     [NotificationEventType.AddUserToCollection]: true,
     [NotificationEventType.RequestDocumentAccess]: true,
     [NotificationEventType.CredentialDetected]: true,
+    [NotificationEventType.ReviewRequested]: true,
+    [NotificationEventType.ReviewCompleted]: true,
   };
 
 export enum UnfurlResourceType {

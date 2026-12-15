@@ -32,5 +32,29 @@ describe("Notification model", () => {
 
       expect(() => notification.eventText(i18n.t)).not.toThrow();
     });
+
+    it.each([
+      [
+        NotificationEventType.ReviewRequested,
+        undefined,
+        "requested your review of",
+      ],
+      [NotificationEventType.ReviewCompleted, true, "approved"],
+      [NotificationEventType.ReviewCompleted, false, "requested changes to"],
+    ])(
+      "describes the %s notification (approved: %s)",
+      (event, approved, text) => {
+        const notification = new Notification(
+          {
+            id: `review-${event}-${String(approved)}`,
+            event,
+            data: approved === undefined ? {} : { approved },
+          },
+          stores.notifications
+        );
+
+        expect(notification.eventText(i18n.t)).toBe(text);
+      }
+    );
   });
 });

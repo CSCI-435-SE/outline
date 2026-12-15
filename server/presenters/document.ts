@@ -1,9 +1,11 @@
 import { Op } from "sequelize";
-import { TeamPreference } from "@shared/types";
+import { DocumentReviewStatus, TeamPreference } from "@shared/types";
 import { Hour } from "@shared/utils/time";
 import { traceFunction } from "@server/logging/tracing";
-import type { Document } from "@server/models";
+import type { Document, Team } from "@server/models";
+import Event from "@server/models/Event";
 import FileOperation from "@server/models/FileOperation";
+import User from "@server/models/User";
 import { DocumentHelper } from "@server/models/helpers/DocumentHelper";
 import type { APIContext } from "@server/types";
 import presentUser from "./user";
@@ -31,6 +33,18 @@ type Options = {
    * expose their position via that tree.
    */
   includeAncestors?: boolean;
+  /**
+   * Include details of a document in review: when the review was requested,
+   * so clients can warn that it was edited since, and whether the reviewer is
+   * unavailable (suspended or deleted). Each call runs extra queries, so only
+   * enable it for a single document.
+   */
+  includeReviewDetails?: boolean;
+  /**
+   * The document's team, used to check team preferences when there is no
+   * request context, such as when presenting a document for a websocket.
+   */
+  team?: Team | null;
 };
 
 async function presentDocument(
@@ -128,11 +142,43 @@ async function presentDocument(
     res.templateId = document.templateId;
     res.insightsEnabled = document.insightsEnabled;
     res.popularityScore = document.popularityScore;
-    const team = ctx?.state.auth?.user?.team;
+    const team = ctx?.state.auth?.user?.team ?? options.team;
     if (team?.getPreference(TeamPreference.ReviewWorkflow)) {
       res.reviewStatus = document.reviewStatus;
       res.reviewerId = document.reviewerId;
       res.reviewRequestedById = document.reviewRequestedById;
+
+      if (options.includeReviewDetails && document.reviewStatus) {
+        // Read inside the request's transaction, so a review requested in
+        // this same request is found.
+        const transaction = ctx?.state.transaction;
+        const isInReview =
+          document.reviewStatus === DocumentReviewStatus.InReview;
+        const [event, reviewer] = await Promise.all([
+          isInReview
+            ? Event.findOne({
+                where: {
+                  documentId: document.id,
+                  name: "documents.review_requested",
+                },
+                order: [["createdAt", "DESC"]],
+                transaction,
+              })
+            : null,
+          document.reviewerId
+            ? User.findByPk(document.reviewerId, {
+                attributes: ["id", "suspendedAt", "deletedAt"],
+                paranoid: false,
+                transaction,
+              })
+            : null,
+        ]);
+        if (isInReview) {
+          res.reviewRequestedAt = event?.createdAt ?? null;
+        }
+        res.reviewerUnavailable =
+          !reviewer || !!reviewer.deletedAt || !!reviewer.suspendedAt;
+      }
     }
     if (options.includeCommentCount) {
       res.commentCount = await document.commentCount;

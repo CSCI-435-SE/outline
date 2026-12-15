@@ -50,6 +50,8 @@ class Notification extends Model {
         NotificationEventType.AddUserToDocument,
         NotificationEventType.RequestDocumentAccess,
         NotificationEventType.CredentialDetected,
+        NotificationEventType.ReviewRequested,
+        NotificationEventType.ReviewCompleted,
       ],
       collections: [
         NotificationEventType.CreateCollection,
@@ -223,6 +225,10 @@ class Notification extends Model {
         return t("saved a possible {{ credentialTypes }} in", {
           credentialTypes: this.data.credentialTypes?.join(", "),
         });
+      case NotificationEventType.ReviewRequested:
+        return t("requested your review of");
+      case NotificationEventType.ReviewCompleted:
+        return this.data.approved ? t("approved") : t("requested changes to");
       default:
         return this.event;
     }
@@ -267,6 +273,8 @@ class Notification extends Model {
       }
       case NotificationEventType.RequestDocumentAccess:
       case NotificationEventType.CredentialDetected:
+      case NotificationEventType.ReviewRequested:
+      case NotificationEventType.ReviewCompleted:
       case NotificationEventType.AddUserToDocument:
       case NotificationEventType.GroupMentionedInDocument:
       case NotificationEventType.MentionedInDocument: {
