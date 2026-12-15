@@ -7094,7 +7094,9 @@ describe("review workflow", () => {
           post(second, reviewer, { id: document.id }),
         ]);
 
-        expect(responses.map((res) => res.status).sort()).toEqual([200, 403]);
+        expect(
+          responses.map((res) => res.status).sort((a, b) => a - b)
+        ).toEqual([200, 403]);
       }
     );
 
