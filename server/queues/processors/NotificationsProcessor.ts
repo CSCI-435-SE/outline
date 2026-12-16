@@ -21,6 +21,7 @@ import DocumentAddGroupNotificationsTask from "../tasks/DocumentAddGroupNotifica
 import DocumentCredentialNotificationsTask from "../tasks/DocumentCredentialNotificationsTask";
 import DocumentAddUserNotificationsTask from "../tasks/DocumentAddUserNotificationsTask";
 import DocumentPublishedNotificationsTask from "../tasks/DocumentPublishedNotificationsTask";
+import DocumentReviewNotificationsTask from "../tasks/DocumentReviewNotificationsTask";
 import RevisionCreatedNotificationsTask from "../tasks/RevisionCreatedNotificationsTask";
 import ShareSubscriptionNotificationsTask from "../tasks/ShareSubscriptionNotificationsTask";
 import BaseProcessor from "./BaseProcessor";
@@ -38,6 +39,9 @@ export default class NotificationsProcessor extends BaseProcessor {
     "comments.update",
     "comments.add_reaction",
     "comments.remove_reaction",
+    "documents.review_requested",
+    "documents.review_approved",
+    "documents.review_changes_requested",
   ];
 
   async perform(event: Event) {
@@ -64,6 +68,10 @@ export default class NotificationsProcessor extends BaseProcessor {
         return this.reactionCreated(event);
       case "comments.remove_reaction":
         return this.reactionRemoved(event);
+      case "documents.review_requested":
+      case "documents.review_approved":
+      case "documents.review_changes_requested":
+        return this.documentReview(event);
       default:
     }
   }
@@ -89,6 +97,10 @@ export default class NotificationsProcessor extends BaseProcessor {
       return;
     }
     await new DocumentAddGroupNotificationsTask().schedule(event);
+  }
+
+  async documentReview(event: DocumentEvent) {
+    await new DocumentReviewNotificationsTask().schedule(event);
   }
 
   async documentAccessRequest(event: AccessRequestEvent) {

@@ -22,7 +22,7 @@ type ReviewStatusDisplay = {
 };
 
 type ReviewPeople = {
-  /** Whether the document has a reviewer, they are cleared when deleted. */
+  /** Whether the document has a reviewer who is not suspended or deleted. */
   hasReviewer: boolean;
   /** The reviewer's name, once loaded. */
   reviewerName?: string;
@@ -118,7 +118,7 @@ function ReviewStatusBadge({ document }: Props) {
   const display = reviewStatusDisplay(
     status,
     {
-      hasReviewer: !!reviewerId,
+      hasReviewer: document.hasAvailableReviewer,
       reviewerName: reviewer?.name,
       requesterName: requester?.name,
     },

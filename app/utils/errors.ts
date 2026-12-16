@@ -33,5 +33,8 @@ export class RateLimitExceededError extends ExtendableError {}
 /** Error thrown when a request fails for a generic reason. */
 export class RequestError extends ExtendableError {}
 
+/** Error thrown when a save is rejected because the data changed since it was read. */
+export class ConflictError extends ExtendableError {}
+
 /** Error thrown when the client version is too old to use the API. */
 export class UpdateRequiredError extends ExtendableError {}

@@ -327,6 +327,101 @@ describe("Document model", () => {
       }
     );
 
+    describe("hasAvailableReviewer", () => {
+      const buildWithReviewer = (
+        id: string,
+        fields: Partial<Document>
+      ): Document =>
+        new Document(
+          {
+            id,
+            title: "Test",
+            reviewStatus: DocumentReviewStatus.ChangesRequested,
+            reviewerId: "user-reviewer",
+            ...fields,
+          },
+          documents
+        );
+
+      test("should be true for an active reviewer", () => {
+        const document = buildWithReviewer("doc-reviewer-active", {
+          reviewerUnavailable: false,
+        });
+        expect(document.hasAvailableReviewer).toBe(true);
+        expect(document.canRequestReviewAgain).toBe(true);
+      });
+
+      test("should be false when the reviewer is unavailable", () => {
+        const document = buildWithReviewer("doc-reviewer-unavailable", {
+          reviewerUnavailable: true,
+        });
+        expect(document.hasAvailableReviewer).toBe(false);
+        expect(document.canRequestReviewAgain).toBe(false);
+      });
+
+      test("should be false without a reviewer", () => {
+        const document = buildWithReviewer("doc-reviewer-none", {
+          reviewerId: null,
+        });
+        expect(document.hasAvailableReviewer).toBe(false);
+      });
+    });
+
+    describe("isEditedSinceReviewRequested", () => {
+      const buildInReview = (id: string, fields: Partial<Document>): Document =>
+        new Document(
+          {
+            id,
+            title: "Test",
+            reviewStatus: DocumentReviewStatus.InReview,
+            reviewerId: "user-reviewer",
+            reviewRequestedAt: "2026-01-02T00:00:00.000Z",
+            ...fields,
+          },
+          documents
+        );
+
+      test("should be true when edited after the review was requested", () => {
+        const document = buildInReview("doc-edited-after", {
+          lastEditedAt: "2026-01-03T00:00:00.000Z",
+        });
+        expect(document.isEditedSinceReviewRequested).toBe(true);
+        expect(document.canRequestReviewAgain).toBe(true);
+      });
+
+      test("should be false when last edited before the review was requested", () => {
+        const document = buildInReview("doc-edited-before", {
+          lastEditedAt: "2026-01-01T00:00:00.000Z",
+        });
+        expect(document.isEditedSinceReviewRequested).toBe(false);
+        expect(document.canRequestReviewAgain).toBe(false);
+      });
+
+      test("should be false when the request time is unknown", () => {
+        const document = buildInReview("doc-edited-unknown", {
+          lastEditedAt: "2026-01-03T00:00:00.000Z",
+          reviewRequestedAt: undefined,
+        });
+        expect(document.isEditedSinceReviewRequested).toBe(false);
+      });
+
+      test("should be false when the document is no longer in review", () => {
+        const document = buildInReview("doc-edited-approved", {
+          reviewStatus: DocumentReviewStatus.Approved,
+          lastEditedAt: "2026-01-03T00:00:00.000Z",
+        });
+        expect(document.isEditedSinceReviewRequested).toBe(false);
+      });
+
+      test("should be false when the workflow is off", () => {
+        setReviewWorkflow(false);
+        const document = buildInReview("doc-edited-off", {
+          lastEditedAt: "2026-01-03T00:00:00.000Z",
+        });
+        expect(document.isEditedSinceReviewRequested).toBe(false);
+      });
+    });
+
     test("should hide the status when the workflow is off", () => {
       setReviewWorkflow(false);
       expect(build(DocumentReviewStatus.Approved).visibleReviewStatus).toBe(
