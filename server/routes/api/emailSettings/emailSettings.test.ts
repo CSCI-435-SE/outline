@@ -1,4 +1,5 @@
-import { QueryTypes, Transaction } from "sequelize";
+import { QueryTypes } from "sequelize";
+import type { Transaction } from "sequelize";
 import env from "@server/env";
 import type { User } from "@server/models";
 import { EmailSetting, Event } from "@server/models";
