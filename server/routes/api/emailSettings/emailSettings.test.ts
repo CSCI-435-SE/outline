@@ -1,4 +1,5 @@
 import { QueryTypes } from "sequelize";
+import type { Transaction } from "sequelize";
 import env from "@server/env";
 import type { User } from "@server/models";
 import { EmailSetting, Event } from "@server/models";
@@ -12,6 +13,23 @@ import {
 import { getTestServer } from "@server/test/support";
 
 const server = getTestServer();
+
+// email_settings is installation-wide and other test files truncate it, so
+// hold an advisory lock for this file's tests to run them one file at a time.
+// The key must match every test file that writes the table.
+let emailSettingsLock: Transaction;
+
+beforeAll(async () => {
+  emailSettingsLock = await sequelize.transaction();
+  await sequelize.query(
+    "SELECT pg_advisory_xact_lock(hashtext('email_settings'))",
+    { transaction: emailSettingsLock }
+  );
+}, 60_000);
+
+afterAll(async () => {
+  await emailSettingsLock.rollback();
+});
 
 const PASSWORD = "pw-xxxxxxxxxxxx";
 
